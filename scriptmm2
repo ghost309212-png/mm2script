@@ -1,0 +1,792 @@
+local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+local UserInputService = game:GetService("UserInputService")
+local CoreGui = game:GetService("CoreGui")
+local Camera = Workspace.CurrentCamera
+local LocalPlayer = Players.LocalPlayer
+
+-- Variáveis de Configuração
+local Config = {
+    AimbotEnabled = false,
+    AimbotMode = "Nick", -- "Nick", "Sheriff", "Murderer" ou "Innocent"
+    TargetPlayerName = "",
+    InnocentIndex = 0,
+    ESPEnabled = false,
+    ESPNames = true,
+    HitboxEnabled = false,
+    HitboxSize = 10,
+    GunESPEnabled = false,
+    SavedCFrame = nil,
+    ReturnToSavedPos = false
+}
+
+-- Função para identificar o papel do jogador (Assassino, Xerife ou Inocente)
+local function GetPlayerRole(player)
+    if not player then return "Innocent" end
+    
+    local function CheckContainer(container)
+        if not container then return nil end
+        for _, item in ipairs(container:GetChildren()) do
+            if item:IsA("Tool") then
+                if item.Name == "Knife" or item:FindFirstChild("Knife") then
+                    return "Murderer"
+                elseif item.Name == "Gun" or item:FindFirstChild("Gun") then
+                    return "Sheriff"
+                end
+            end
+        end
+        return nil
+    end
+
+    return CheckContainer(player.Character) or CheckContainer(player.Backpack) or "Innocent"
+end
+
+-- Retorna lista de inocentes vivos no momento
+local function GetAliveInnocents()
+    local innocents = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and GetPlayerRole(p) == "Innocent" then
+            local char = p.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Health > 0 and char:FindFirstChild("HumanoidRootPart") then
+                table.insert(innocents, p)
+            end
+        end
+    end
+    return innocents
+end
+
+-- Seleciona o próximo inocente da lista ao clicar no botão
+local function CycleInnocentTarget()
+    local innocents = GetAliveInnocents()
+    if #innocents == 0 then
+        Config.TargetPlayerName = ""
+        Rayfield:Notify({
+            Title = "Aimbot Inocente",
+            Content = "Nenhum inocente vivo encontrado no momento.",
+            Duration = 2.5
+        })
+        return nil
+    end
+
+    Config.InnocentIndex = Config.InnocentIndex + 1
+    if Config.InnocentIndex > #innocents then
+        Config.InnocentIndex = 1
+    end
+
+    local chosen = innocents[Config.InnocentIndex]
+    Config.TargetPlayerName = chosen.Name
+    Rayfield:Notify({
+        Title = "Inocente Selecionado",
+        Content = "Alvo: " .. chosen.Name .. " (" .. Config.InnocentIndex .. "/" .. #innocents .. ")",
+        Duration = 2
+    })
+    return chosen
+end
+
+-- Encontra automaticamente o alvo conforme o modo escolhido
+local function GetAimbotTarget()
+    if Config.AimbotMode == "Sheriff" then
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LocalPlayer and GetPlayerRole(p) == "Sheriff" then
+                return p
+            end
+        end
+        return nil
+    elseif Config.AimbotMode == "Murderer" then
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LocalPlayer and GetPlayerRole(p) == "Murderer" then
+                return p
+            end
+        end
+        return nil
+    elseif Config.AimbotMode == "Innocent" then
+        if Config.TargetPlayerName ~= "" then
+            local current = Players:FindFirstChild(Config.TargetPlayerName)
+            if current and current.Character then
+                local hum = current.Character:FindFirstChildOfClass("Humanoid")
+                if hum and hum.Health > 0 and GetPlayerRole(current) == "Innocent" then
+                    return current
+                end
+            end
+        end
+        return nil
+    else
+        if Config.TargetPlayerName ~= "" then
+            return Players:FindFirstChild(Config.TargetPlayerName)
+        end
+        return nil
+    end
+end
+
+-- ==========================================
+-- GUI FLUTUANTE FORA DO RAYFIELD
+-- ==========================================
+local FloatingGui = Instance.new("ScreenGui")
+FloatingGui.Name = "MM2_FloatingAimbotGui"
+FloatingGui.ResetOnSpawn = false
+FloatingGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+pcall(function()
+    FloatingGui.Parent = CoreGui
+end)
+if not FloatingGui.Parent then
+    FloatingGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+end
+
+local SheriffAimToggle
+local MurdererAimToggle
+local InnocentAimToggle
+local AimbotToggle
+local SheriffFloatingToggle
+local MurdererFloatingToggle
+local InnocentFloatingToggle
+
+local SheriffFloating
+local MurdererFloating
+local InnocentFloating
+
+local function StopAllAimbot()
+    Config.AimbotEnabled = false
+    Config.AimbotMode = "Nick"
+
+    if AimbotToggle then AimbotToggle:Set(false) end
+    if SheriffAimToggle then SheriffAimToggle:Set(false) end
+    if MurdererAimToggle then MurdererAimToggle:Set(false) end
+    if InnocentAimToggle then InnocentAimToggle:Set(false) end
+
+    if SheriffFloating then SheriffFloating.SetState(false) end
+    if MurdererFloating then MurdererFloating.SetState(false) end
+    if InnocentFloating then InnocentFloating.SetState(false) end
+end
+
+local function SetModeState(mode, active)
+    if active then
+        Config.AimbotMode = mode
+        Config.AimbotEnabled = true
+
+        if AimbotToggle then AimbotToggle:Set(true) end
+
+        if mode == "Sheriff" then
+            if MurdererAimToggle then MurdererAimToggle:Set(false) end
+            if InnocentAimToggle then InnocentAimToggle:Set(false) end
+            if MurdererFloating then MurdererFloating.SetState(false) end
+            if InnocentFloating then InnocentFloating.SetState(false) end
+            if SheriffAimToggle then SheriffAimToggle:Set(true) end
+            if SheriffFloating then SheriffFloating.SetState(true) end
+
+        elseif mode == "Murderer" then
+            if SheriffAimToggle then SheriffAimToggle:Set(false) end
+            if InnocentAimToggle then InnocentAimToggle:Set(false) end
+            if SheriffFloating then SheriffFloating.SetState(false) end
+            if InnocentFloating then InnocentFloating.SetState(false) end
+            if MurdererAimToggle then MurdererAimToggle:Set(true) end
+            if MurdererFloating then MurdererFloating.SetState(true) end
+
+        elseif mode == "Innocent" then
+            if SheriffAimToggle then SheriffAimToggle:Set(false) end
+            if MurdererAimToggle then MurdererAimToggle:Set(false) end
+            if SheriffFloating then SheriffFloating.SetState(false) end
+            if MurdererFloating then MurdererFloating.SetState(false) end
+            if InnocentAimToggle then InnocentAimToggle:Set(true) end
+            if InnocentFloating then InnocentFloating.SetState(true) end
+            CycleInnocentTarget()
+        end
+    else
+        StopAllAimbot()
+    end
+end
+
+local function CreateFloatingButton(opts)
+    local locked = false
+    local toggled = false
+
+    local Frame = Instance.new("Frame")
+    Frame.Name = opts.Name
+    Frame.Size = UDim2.new(0, 172, 0, 58)
+    Frame.Position = opts.DefaultPos
+    Frame.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
+    Frame.BorderSizePixel = 0
+    Frame.Visible = false
+    Frame.Active = true
+    Frame.Parent = FloatingGui
+
+    local FrameCorner = Instance.new("UICorner")
+    FrameCorner.CornerRadius = UDim.new(0, 8)
+    FrameCorner.Parent = Frame
+
+    local FrameStroke = Instance.new("UIStroke")
+    FrameStroke.Color = opts.AccentColor
+    FrameStroke.Thickness = 1.5
+    FrameStroke.Parent = Frame
+
+    -- Cadeado (topo esquerdo)
+    local LockBtn = Instance.new("TextButton")
+    LockBtn.Name = "LockButton"
+    LockBtn.Size = UDim2.new(0, 22, 0, 22)
+    LockBtn.Position = UDim2.new(0, 4, 0, 3)
+    LockBtn.BackgroundColor3 = Color3.fromRGB(40, 40, 48)
+    LockBtn.Text = "🔓"
+    LockBtn.TextSize = 12
+    LockBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    LockBtn.BorderSizePixel = 0
+    LockBtn.Parent = Frame
+
+    local LockCorner = Instance.new("UICorner")
+    LockCorner.CornerRadius = UDim.new(0, 5)
+    LockCorner.Parent = LockBtn
+
+    -- Botão X (topo direito)
+    local CloseBtn = Instance.new("TextButton")
+    CloseBtn.Name = "CloseButton"
+    CloseBtn.Size = UDim2.new(0, 22, 0, 22)
+    CloseBtn.Position = UDim2.new(1, -26, 0, 3)
+    CloseBtn.BackgroundColor3 = Color3.fromRGB(170, 40, 40)
+    CloseBtn.Text = "X"
+    CloseBtn.TextSize = 12
+    CloseBtn.Font = Enum.Font.GothamBold
+    CloseBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    CloseBtn.BorderSizePixel = 0
+    CloseBtn.Parent = Frame
+
+    local CloseCorner = Instance.new("UICorner")
+    CloseCorner.CornerRadius = UDim.new(0, 5)
+    CloseCorner.Parent = CloseBtn
+
+    -- Botão principal de ação
+    local MainBtn = Instance.new("TextButton")
+    MainBtn.Name = "ActionButton"
+    MainBtn.Size = UDim2.new(1, -10, 0, 25)
+    MainBtn.Position = UDim2.new(0, 5, 0, 29)
+    MainBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
+    MainBtn.Text = opts.Label .. ": OFF"
+    MainBtn.TextSize = 11
+    MainBtn.Font = Enum.Font.GothamBold
+    MainBtn.TextColor3 = Color3.fromRGB(240, 240, 240)
+    MainBtn.BorderSizePixel = 0
+    MainBtn.Parent = Frame
+
+    local MainCorner = Instance.new("UICorner")
+    MainCorner.CornerRadius = UDim.new(0, 6)
+    MainCorner.Parent = MainBtn
+
+    local function RefreshVisual(state)
+        toggled = state
+        if toggled then
+            MainBtn.Text = opts.Label .. ": ON"
+            MainBtn.BackgroundColor3 = opts.AccentColor
+            MainBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        else
+            MainBtn.Text = opts.Label .. ": OFF"
+            MainBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
+            MainBtn.TextColor3 = Color3.fromRGB(240, 240, 240)
+        end
+    end
+
+    LockBtn.MouseButton1Click:Connect(function()
+        locked = not locked
+        if locked then
+            LockBtn.Text = "🔒"
+            LockBtn.BackgroundColor3 = Color3.fromRGB(190, 130, 20)
+        else
+            LockBtn.Text = "🔓"
+            LockBtn.BackgroundColor3 = Color3.fromRGB(40, 40, 48)
+        end
+    end)
+
+    CloseBtn.MouseButton1Click:Connect(function()
+        Frame.Visible = false
+        if toggled then
+            RefreshVisual(false)
+            StopAllAimbot()
+        end
+        if opts.OnClose then
+            opts.OnClose()
+        end
+    end)
+
+    MainBtn.MouseButton1Click:Connect(function()
+        if opts.CycleOnClick then
+            if toggled and Config.AimbotMode == "Innocent" and Config.AimbotEnabled then
+                CycleInnocentTarget()
+                RefreshVisual(true)
+            else
+                local nextState = not toggled
+                RefreshVisual(nextState)
+                SetModeState(opts.Mode, nextState)
+            end
+        else
+            local nextState = not toggled
+            RefreshVisual(nextState)
+            SetModeState(opts.Mode, nextState)
+        end
+    end)
+
+    -- Arrastar o botão quando destravado
+    local dragging = false
+    local dragInput = nil
+    local dragStart = nil
+    local startPos = nil
+
+    Frame.InputBegan:Connect(function(input)
+        if locked then return end
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = Frame.Position
+
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    dragging = false
+                end
+            end)
+        end
+    end)
+
+    Frame.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+            dragInput = input
+        end
+    end)
+
+    UserInputService.InputChanged:Connect(function(input)
+        if input == dragInput and dragging and not locked then
+            local delta = input.Position - dragStart
+            Frame.Position = UDim2.new(
+                startPos.X.Scale,
+                startPos.X.Offset + delta.X,
+                startPos.Y.Scale,
+                startPos.Y.Offset + delta.Y
+            )
+        end
+    end)
+
+    return {
+        Frame = Frame,
+        SetVisible = function(vis)
+            Frame.Visible = vis
+        end,
+        SetState = function(state)
+            RefreshVisual(state)
+        end
+    }
+end
+
+SheriffFloating = CreateFloatingButton({
+    Name = "FloatingSheriffAim",
+    Label = "Aimbot Xerife",
+    Mode = "Sheriff",
+    AccentColor = Color3.fromRGB(0, 120, 255),
+    DefaultPos = UDim2.new(0.5, -265, 0.18, 0),
+    OnClose = function()
+        if SheriffFloatingToggle then
+            SheriffFloatingToggle:Set(false)
+        end
+    end
+})
+
+MurdererFloating = CreateFloatingButton({
+    Name = "FloatingMurdererAim",
+    Label = "Aimbot Assassino",
+    Mode = "Murderer",
+    AccentColor = Color3.fromRGB(220, 40, 40),
+    DefaultPos = UDim2.new(0.5, -86, 0.18, 0),
+    OnClose = function()
+        if MurdererFloatingToggle then
+            MurdererFloatingToggle:Set(false)
+        end
+    end
+})
+
+InnocentFloating = CreateFloatingButton({
+    Name = "FloatingInnocentAim",
+    Label = "Aimbot Inocente",
+    Mode = "Innocent",
+    CycleOnClick = true,
+    AccentColor = Color3.fromRGB(30, 185, 70),
+    DefaultPos = UDim2.new(0.5, 93, 0.18, 0),
+    OnClose = function()
+        if InnocentFloatingToggle then
+            InnocentFloatingToggle:Set(false)
+        end
+    end
+})
+
+-- ==========================================
+-- CRIAÇÃO DA JANELA PRINCIPAL RAYFIELD
+-- ==========================================
+local Window = Rayfield:CreateWindow({
+    Name = "MM2 Hub - Custom",
+    LoadingTitle = "Carregando Script...",
+    LoadingSubtitle = "Aimbot, ESP, Hitbox & Mapas",
+    ConfigurationSaving = {
+        Enabled = false
+    }
+})
+
+-- ==========================================
+-- ABA 1: AIMBOT
+-- ==========================================
+local AimbotTab = Window:CreateTab("Aimbot", 4483362458)
+
+local function GetPlayerNames()
+    local names = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer then
+            table.insert(names, p.Name)
+        end
+    end
+    return names
+end
+
+local PlayerDropdown = AimbotTab:CreateDropdown({
+    Name = "Selecionar Jogador (Alvo por Nick)",
+    Options = GetPlayerNames(),
+    CurrentOption = {""},
+    MultipleOptions = false,
+    Flag = "TargetDropdown",
+    Callback = function(Option)
+        Config.TargetPlayerName = Option[1]
+    end,
+})
+
+AimbotTab:CreateButton({
+    Name = "Atualizar Lista de Jogadores",
+    Callback = function()
+        PlayerDropdown:Refresh(GetPlayerNames())
+        Rayfield:Notify({
+            Title = "Lista Atualizada",
+            Content = "Jogadores atuais carregados no menu.",
+            Duration = 3
+        })
+    end,
+})
+
+SheriffAimToggle = AimbotTab:CreateToggle({
+    Name = "Aimbot no Xerife",
+    CurrentValue = false,
+    Flag = "SheriffAimToggle",
+    Callback = function(Value)
+        if Value then
+            SetModeState("Sheriff", true)
+        elseif Config.AimbotMode == "Sheriff" then
+            StopAllAimbot()
+        end
+    end,
+})
+
+MurdererAimToggle = AimbotTab:CreateToggle({
+    Name = "Aimbot no Assassino",
+    CurrentValue = false,
+    Flag = "MurdererAimToggle",
+    Callback = function(Value)
+        if Value then
+            SetModeState("Murderer", true)
+        elseif Config.AimbotMode == "Murderer" then
+            StopAllAimbot()
+        end
+    end,
+})
+
+InnocentAimToggle = AimbotTab:CreateToggle({
+    Name = "Aimbot no Inocente (Próximo Inocente)",
+    CurrentValue = false,
+    Flag = "InnocentAimToggle",
+    Callback = function(Value)
+        if Value then
+            SetModeState("Innocent", true)
+        elseif Config.AimbotMode == "Innocent" then
+            StopAllAimbot()
+        end
+    end,
+})
+
+SheriffFloatingToggle = AimbotTab:CreateToggle({
+    Name = "Botão Flutuante Aimbot Xerife",
+    CurrentValue = false,
+    Flag = "SheriffFloatingToggle",
+    Callback = function(Value)
+        SheriffFloating.SetVisible(Value)
+    end,
+})
+
+MurdererFloatingToggle = AimbotTab:CreateToggle({
+    Name = "Botão Flutuante Aimbot Assassino",
+    CurrentValue = false,
+    Flag = "MurdererFloatingToggle",
+    Callback = function(Value)
+        MurdererFloating.SetVisible(Value)
+    end,
+})
+
+InnocentFloatingToggle = AimbotTab:CreateToggle({
+    Name = "Botão Flutuante Aimbot Inocente",
+    CurrentValue = false,
+    Flag = "InnocentFloatingToggle",
+    Callback = function(Value)
+        InnocentFloating.SetVisible(Value)
+    end,
+})
+
+AimbotToggle = AimbotTab:CreateToggle({
+    Name = "Ativar Aimbot (Grudar Mira)",
+    CurrentValue = false,
+    Flag = "AimbotToggle",
+    Callback = function(Value)
+        Config.AimbotEnabled = Value
+        if not Value then
+            Config.AimbotMode = "Nick"
+            if SheriffFloating then SheriffFloating.SetState(false) end
+            if MurdererFloating then MurdererFloating.SetState(false) end
+            if InnocentFloating then InnocentFloating.SetState(false) end
+            if SheriffAimToggle then SheriffAimToggle:Set(false) end
+            if MurdererAimToggle then MurdererAimToggle:Set(false) end
+            if InnocentAimToggle then InnocentAimToggle:Set(false) end
+        end
+    end,
+})
+
+-- ==========================================
+-- ABA 2: ESP (JOGADORES E ARMA)
+-- ==========================================
+local ESPTab = Window:CreateTab("ESP", 4483362458)
+
+ESPTab:CreateToggle({
+    Name = "ESP Jogadores (Cores por Função)",
+    CurrentValue = false,
+    Flag = "PlayerESPToggle",
+    Callback = function(Value)
+        Config.ESPEnabled = Value
+    end,
+})
+
+ESPTab:CreateToggle({
+    Name = "Mostrar Nickname no ESP",
+    CurrentValue = true,
+    Flag = "ESPNameToggle",
+    Callback = function(Value)
+        Config.ESPNames = Value
+    end,
+})
+
+ESPTab:CreateToggle({
+    Name = "ESP Dropped Gun (Arma no Chão)",
+    CurrentValue = false,
+    Flag = "GunESPToggle",
+    Callback = function(Value)
+        Config.GunESPEnabled = Value
+    end,
+})
+
+-- ==========================================
+-- ABA 3: OUTROS (HITBOX E UTILIDADES)
+-- ==========================================
+local OthersTab = Window:CreateTab("Outros", 4483362458)
+
+OthersTab:CreateToggle({
+    Name = "Aumentar Hitbox (Inimigos)",
+    CurrentValue = false,
+    Flag = "HitboxToggle",
+    Callback = function(Value)
+        Config.HitboxEnabled = Value
+    end,
+})
+
+OthersTab:CreateSlider({
+    Name = "Tamanho da Hitbox",
+    Range = {2, 25},
+    Increment = 1,
+    Suffix = "Studs",
+    CurrentValue = 10,
+    Flag = "HitboxSlider",
+    Callback = function(Value)
+        Config.HitboxSize = Value
+    end,
+})
+
+-- ==========================================
+-- ABA 4: MAPAS
+-- ==========================================
+local MapsTab = Window:CreateTab("Mapas", 4483362458)
+
+MapsTab:CreateButton({
+    Name = "Marcar Posição",
+    Callback = function()
+        local char = LocalPlayer.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        if hrp then
+            Config.SavedCFrame = hrp.CFrame
+            Config.ReturnToSavedPos = true
+            Rayfield:Notify({
+                Title = "Posição Marcada",
+                Content = "Ao reiniciar ou nascer de novo, você voltará para este local.",
+                Duration = 3
+            })
+        else
+            Rayfield:Notify({
+                Title = "Aviso",
+                Content = "Seu personagem não foi encontrado no momento.",
+                Duration = 2.5
+            })
+        end
+    end,
+})
+
+-- Teleporta de volta para a posição marcada quando o personagem renasce
+local function OnCharacterAdded(character)
+      if Config.ReturnToSavedPos and Config.SavedCFrame then
+        local hrp = character:WaitForChild("HumanoidRootPart", 10)
+        task.wait(0.25)
+        if hrp and Config.SavedCFrame then
+            hrp.CFrame = Config.SavedCFrame
+        end
+    end
+end
+
+if LocalPlayer.Character then
+    OnCharacterAdded(LocalPlayer.Character)
+end
+LocalPlayer.CharacterAdded:Connect(OnCharacterAdded)
+
+-- ==========================================
+-- LOOPS E LÓGICA DE EXECUÇÃO
+-- ==========================================
+
+-- 1. Loop do Aimbot
+RunService.RenderStepped:Connect(function()
+    if Config.AimbotEnabled then
+        local target = GetAimbotTarget()
+        if target and target.Character and target.Character:FindFirstChild("HumanoidRootPart") then
+            local hrp = target.Character.HumanoidRootPart
+            local hum = target.Character:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Health > 0 then
+                Camera.CFrame = CFrame.new(Camera.CFrame.Position, hrp.Position)
+            end
+        end
+    end
+end)
+
+-- 2. Atualização de ESP e Hitbox
+RunService.Heartbeat:Connect(function()
+    -- Processar Jogadores
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character then
+            local char = player.Character
+            local hrp = char:FindFirstChild("HumanoidRootPart")
+            local head = char:FindFirstChild("Head")
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            local isAlive = hum and hum.Health > 0
+
+            -- Lógica do ESP de Jogadores
+            local highlight = char:FindFirstChild("MM2_Highlight")
+            local billboard = head and head:FindFirstChild("MM2_NameTag")
+
+            if Config.ESPEnabled and isAlive then
+                local role = GetPlayerRole(player)
+                local roleColor = Color3.fromRGB(0, 255, 0) -- Verde (Inocente)
+                
+                if role == "Murderer" then
+                    roleColor = Color3.fromRGB(255, 0, 0) -- Vermelho (Assassino)
+                elseif role == "Sheriff" then
+                    roleColor = Color3.fromRGB(0, 120, 255) -- Azul (Xerife)
+                end
+
+                -- Destaque no corpo (Highlight)
+                if not highlight then
+                    highlight = Instance.new("Highlight")
+                    highlight.Name = "MM2_Highlight"
+                    highlight.FillTransparency = 0.5
+                    highlight.OutlineTransparency = 0
+                    highlight.Parent = char
+                end
+                highlight.FillColor = roleColor
+                highlight.OutlineColor = roleColor
+
+                -- Texto do Nickname acima da cabeça
+                if head then
+                    if Config.ESPNames then
+                        if not billboard then
+                            billboard = Instance.new("BillboardGui")
+                            billboard.Name = "MM2_NameTag"
+                            billboard.Size = UDim2.new(0, 120, 0, 25)
+                            billboard.StudsOffset = Vector3.new(0, 2.2, 0)
+                            billboard.AlwaysOnTop = true
+                            billboard.Parent = head
+
+                            local textLabel = Instance.new("TextLabel")
+                            textLabel.Name = "NameLabel"
+                            textLabel.Size = UDim2.new(1, 0, 1, 0)
+                            textLabel.BackgroundTransparency = 1
+                            textLabel.TextScaled = false
+                            textLabel.TextSize = 13
+                            textLabel.Font = Enum.Font.GothamBold
+                            textLabel.TextStrokeTransparency = 0.5
+                            textLabel.Parent = billboard
+                        end
+                        billboard.NameLabel.Text = player.Name
+                        billboard.NameLabel.TextColor3 = roleColor
+                    elseif billboard then
+                        billboard:Destroy()
+                    end
+                end
+            else
+                if highlight then highlight:Destroy() end
+                if billboard then billboard:Destroy() end
+            end
+
+            -- Lógica de Hitbox
+            if hrp then
+                if Config.HitboxEnabled and isAlive then
+                    hrp.Size = Vector3.new(Config.HitboxSize, Config.HitboxSize, Config.HitboxSize)
+                    hrp.Transparency = 0.7
+                    hrp.CanCollide = false
+                else
+                    hrp.Size = Vector3.new(2, 2, 1)
+                    hrp.Transparency = 1
+                end
+            end
+        end
+    end
+
+    -- Lógica do ESP para Arma Dropada (GunDrop)
+    local gunDrop = Workspace:FindFirstChild("GunDrop", true)
+    if gunDrop and gunDrop:IsA("BasePart") then
+        local gunGui = gunDrop:FindFirstChild("GunDrop_ESP")
+        local gunHighlight = gunDrop:FindFirstChild("GunDrop_Highlight")
+
+        if Config.GunESPEnabled then
+            if not gunHighlight then
+                gunHighlight = Instance.new("Highlight")
+                gunHighlight.Name = "GunDrop_Highlight"
+                gunHighlight.FillColor = Color3.fromRGB(255, 215, 0) -- Dourado/Amarelo
+                gunHighlight.OutlineColor = Color3.fromRGB(255, 255, 255)
+                gunHighlight.Parent = gunDrop
+            end
+
+            if not gunGui then
+                gunGui = Instance.new("BillboardGui")
+                gunGui.Name = "GunDrop_ESP"
+                gunGui.Size = UDim2.new(0, 120, 0, 30)
+                gunGui.StudsOffset = Vector3.new(0, 1.5, 0)
+                gunGui.AlwaysOnTop = true
+                gunGui.Parent = gunDrop
+
+                local label = Instance.new("TextLabel")
+                label.Size = UDim2.new(1, 0, 1, 0)
+                label.BackgroundTransparency = 1
+                label.Text = "Droping Gun"
+                label.TextColor3 = Color3.fromRGB(255, 215, 0)
+                label.TextSize = 14
+                label.Font = Enum.Font.GothamBold
+                label.TextStrokeTransparency = 0.3
+                label.Parent = gunGui
+            end
+        else
+            if gunGui then gunGui:Destroy() end
+            if gunHighlight then gunHighlight:Destroy() end
+        end
+    end
+end)
